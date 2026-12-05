@@ -1,0 +1,80 @@
+# The example echo agent as a native Kubernetes workload.
+# This is the pattern for real agents on Kubernetes: one Deployment per
+# agent, replicas = copies, probes = the platform health contract.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: echo-agent
+  namespace: agentdeploy
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: echo-agent
+  template:
+    metadata:
+      labels:
+        app: echo-agent
+    spec:
+      containers:
+        - name: echo-agent
+          image: agentdeploy/echo-agent:latest
+          ports:
+            - containerPort: 8000
+          env:
+            - name: PORT
+              value: "8000"
+            - name: AGENT_NAME
+              value: echo-agent
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: 8000
+            initialDelaySeconds: 2
+            periodSeconds: 5
+          livenessProbe:
+            httpGet:
+              path: /health
+              port: 8000
+            initialDelaySeconds: 10
+            periodSeconds: 15
+          resources:
+            requests:
+              cpu: 50m
+              memory: 64Mi
+            limits:
+              cpu: 250m
+              memory: 256Mi
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: echo-agent
+  namespace: agentdeploy
+spec:
+  selector:
+    app: echo-agent
+  ports:
+    - name: http
+      port: 8000
+      targetPort: 8000
+---
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: echo-agent
+  namespace: agentdeploy
+spec:
+  scaleTargetRef:
+    apiVersion: apps/v1
+    kind: Deployment
+    name: echo-agent
+  minReplicas: 2
+  maxReplicas: 10
+  metrics:
+    - type: Resource
+      resource:
+        name: cpu
+        target:
+          type: Utilization
+          averageUtilization: 70

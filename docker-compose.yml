@@ -1,0 +1,44 @@
+# AgentDeploy with Docker Compose.
+#
+#   docker compose up --build -d
+#   curl http://localhost:8083/health
+#
+# The control plane uses the docker runtime: each agent instance becomes a
+# Docker container. It talks to the host's Docker daemon through the mounted
+# socket — that is what gives it the power to start and stop containers.
+# Only run it on hosts where you accept that (see docs/security.md).
+#
+# Register an agent against the images built below, for example:
+#   curl -X POST localhost:8083/agents -H 'Content-Type: application/json' \
+#     -d '{"name":"echo-agent","image":"agentdeploy/echo-agent:latest","port":8000}'
+
+services:
+  control-plane:
+    build: .
+    image: agentdeploy/control-plane:latest
+    ports:
+      - "8083:8083"
+    environment:
+      AGENTDEPLOY_RUNTIME: docker
+      # Change this. Requests must send it as the X-API-Key header.
+      AGENTDEPLOY_API_KEY: ${AGENTDEPLOY_API_KEY:-change-me-in-production}
+      AGENTDEPLOY_RECONCILE_INTERVAL: "5"
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      - agentdeploy-data:/data
+    restart: unless-stopped
+
+  # Example agent images. They do nothing until you register and deploy them
+  # through the API; building them here just makes the images available.
+  echo-agent-image:
+    build: ./examples/agents/echo_agent
+    image: agentdeploy/echo-agent:latest
+    entrypoint: ["echo", "image ready"]
+
+  worker-agent-image:
+    build: ./examples/agents/worker_agent
+    image: agentdeploy/worker-agent:latest
+    entrypoint: ["echo", "image ready"]
+
+volumes:
+  agentdeploy-data:

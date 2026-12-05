@@ -1,0 +1,97 @@
+# The AgentDeploy control plane on Kubernetes.
+#
+# Honest scope note: on Kubernetes, the cluster itself is the orchestrator
+# for pods. These manifests run the control plane (registry + API + status)
+# and your agents as first-class Kubernetes workloads (see echo-agent.yaml).
+# The API's own process/docker runtimes are for single-host deployments.
+# See docs/deployment-kubernetes.md for the full explanation.
+apiVersion: v1
+kind: Secret
+metadata:
+  name: agentdeploy-secrets
+  namespace: agentdeploy
+type: Opaque
+stringData:
+  # Change this, or better: create the secret from your secret manager.
+  api-key: "change-me-in-production"
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: agentdeploy-data
+  namespace: agentdeploy
+spec:
+  accessModes: ["ReadWriteOnce"]
+  resources:
+    requests:
+      storage: 1Gi
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: control-plane
+  namespace: agentdeploy
+spec:
+  replicas: 1 # single-writer SQLite store; do not scale without Postgres
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: control-plane
+  template:
+    metadata:
+      labels:
+        app: control-plane
+    spec:
+      containers:
+        - name: control-plane
+          image: agentdeploy/control-plane:latest
+          ports:
+            - containerPort: 8080
+          env:
+            - name: AGENTDEPLOY_DATA_DIR
+              value: /data
+            - name: AGENTDEPLOY_API_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: agentdeploy-secrets
+                  key: api-key
+          volumeMounts:
+            - name: data
+              mountPath: /data
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: 8080
+            initialDelaySeconds: 3
+            periodSeconds: 5
+          livenessProbe:
+            httpGet:
+              path: /health
+              port: 8080
+            initialDelaySeconds: 15
+            periodSeconds: 20
+          resources:
+            requests:
+              cpu: 100m
+              memory: 256Mi
+            limits:
+              cpu: 500m
+              memory: 512Mi
+      volumes:
+        - name: data
+          persistentVolumeClaim:
+            claimName: agentdeploy-data
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: control-plane
+  namespace: agentdeploy
+spec:
+  selector:
+    app: control-plane
+  ports:
+    - name: http
+      port: 8080
+      targetPort: 8080
